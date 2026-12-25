@@ -8,10 +8,8 @@
 }
 @property (nonatomic, assign, readwrite) int lockSession;
 @property (nonatomic, assign, readwrite) pid_t lockScreenPid;
-@property (nonatomic, assign, readwrite) pid_t vncPid;
 @property (nonatomic, assign, readwrite) pid_t dockPid;
 @property (nonatomic, assign, readwrite) BOOL isShuttingDown;
-@property (nonatomic, assign, readwrite) BOOL sessionInactive;
 @property (nonatomic, assign, readwrite) BOOL didInitialBootLock;
 @end
 
@@ -37,19 +35,21 @@
 
 - (void)watchPid:(pid_t)pid slot:(pid_t *)slot label:(const char *)label {
     if (pid <= 0 || pid == *slot || !_ops.watchPid) return;
-    *slot = pid;
-    _ops.watchPid(pid, (__bridge void *)self);
-    [self log:"Attached NOTE_EXIT watcher to %s PID %d", label, pid];
+    if (_ops.watchPid(pid)) {
+        *slot = pid;
+        [self log:"Attached NOTE_EXIT watcher to %s PID %d", label, pid];
+    } else {
+        [self log:"Failed to attach NOTE_EXIT watcher to %s PID %d", label, pid];
+    }
 }
 
 - (void)lockUnderlyingIfAllowed {
-    if (self.isShuttingDown || self.sessionInactive) {
-        [self log:"Skipping lockUnderlyingSession (shuttingDown=%d, inactive=%d)",
-                  self.isShuttingDown, self.sessionInactive];
+    if (self.isShuttingDown) {
+        [self log:"Skipping lockUnderlyingSession (shuttingDown=1)"];
         return;
     }
     if (_ops.hasBypassFile()) {
-        [self log:"Skipping lockUnderlyingSession (bypass file present)"];
+        [self log:"Skipping lockUnderlyingSession (bypass enabled)"];
         return;
     }
     if (_ops.findProcessPid("Dock") == 0) {
@@ -68,7 +68,7 @@
 }
 
 - (void)engageCurtainWithMessage:(const char *)message {
-    if (self.isShuttingDown || self.sessionInactive || _ops.findProcessPid("LockScreen") > 0) {
+    if (self.isShuttingDown || _ops.findProcessPid("LockScreen") > 0) {
         return;
     }
 
@@ -117,7 +117,7 @@
 }
 
 - (void)onScreenUnlocked {
-    if (self.isShuttingDown || self.sessionInactive || _ops.hasBypassFile()) return;
+    if (self.isShuttingDown || _ops.hasBypassFile()) return;
 
     NSTimeInterval now = _ops.now();
     if (now - _lastDisconnectTime < 3.0) {
@@ -134,7 +134,7 @@
         _ops.scheduleAfter(0.5, ^{
             __strong typeof(self) strongSelf = weakSelf;
             if (!strongSelf) return;
-            if (!strongSelf.isShuttingDown && !strongSelf.sessionInactive &&
+            if (!strongSelf.isShuttingDown &&
                 !strongSelf->_ops.hasBypassFile() &&
                 strongSelf->_ops.isVncConnected()) {
                 [strongSelf engageCurtainWithMessage:"Remote Session Active"];
@@ -158,27 +158,28 @@
 }
 
 - (void)handleSessionBecomeActive:(NSString *)reason {
-    self.sessionInactive = NO;
     const char *cReason = reason ? [reason UTF8String] : "SessionBecomeActive";
     [self log:"Event: %s — evaluating state on active console session", cReason];
     [self evaluateState];
 }
 
 - (void)evaluateState {
-    if (self.isShuttingDown || self.sessionInactive) return;
+    if (self.isShuttingDown) return;
 
     if (_ops.hasBypassFile()) {
         if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
-            [self dismissCurtainOnly:"bypass file detected"];
+            [self dismissCurtainOnly:"auto-lock paused"];
         }
         return;
     }
 
     if (!self.didInitialBootLock) return;
 
-    pid_t dock = _ops.findProcessPid("Dock");
-    if (dock > 0) {
-        [self watchPid:dock slot:&_dockPid label:"Dock"];
+    if (self.dockPid == 0) {
+        pid_t dock = _ops.findProcessPid("Dock");
+        if (dock > 0) {
+            [self watchPid:dock slot:&_dockPid label:"Dock"];
+        }
     }
 
     if (_ops.isVncConnected()) {
@@ -205,7 +206,7 @@
 }
 
 - (void)performInitialBootLock {
-    if (self.isShuttingDown || self.sessionInactive || _ops.hasBypassFile()) return;
+    if (self.isShuttingDown || _ops.hasBypassFile()) return;
 
     BOOL onConsole = NO, screenLocked = YES;
     int sessionID = 0;
@@ -259,8 +260,6 @@
         _ops.scheduleAfter(1.0, ^{
             [weakSelf lockUnderlyingIfAllowed];
         });
-    } else if (exitedPid == self.vncPid) {
-        self.vncPid = 0;
     }
 }
 

@@ -8,7 +8,7 @@ typedef struct {
     void (*lockUnderlyingSession)(void);
     int (*startCurtainSession)(int currentSession, const char *message);
     void (*stopCurtainSession)(int lockSession);
-    void (*watchPid)(pid_t pid, void *context);
+    BOOL (*watchPid)(pid_t pid);
     NSTimeInterval (*now)(void);
     void (*scheduleAfter)(NSTimeInterval delaySeconds, dispatch_block_t block);
     void (*logMsg)(const char *msg);
@@ -18,10 +18,8 @@ typedef struct {
 
 @property (nonatomic, assign, readonly) int lockSession;
 @property (nonatomic, assign, readonly) pid_t lockScreenPid;
-@property (nonatomic, assign, readonly) pid_t vncPid;
 @property (nonatomic, assign, readonly) pid_t dockPid;
 @property (nonatomic, assign, readonly) BOOL isShuttingDown;
-@property (nonatomic, assign, readonly) BOOL sessionInactive;
 @property (nonatomic, assign, readonly) BOOL didInitialBootLock;
 
 - (instancetype)initWithOps:(const CurtainOps *)ops;

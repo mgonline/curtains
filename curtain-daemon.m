@@ -3,49 +3,92 @@
 #import <dlfcn.h>
 #import <signal.h>
 #import <sys/sysctl.h>
+#import <sys/stat.h>
 #import <sys/event.h>
+#import <sys/socketvar.h>
+#import <netinet/in.h>
+#import <netinet/in_pcb.h>
+#import <netinet/tcp.h>
+#import <netinet/tcp_fsm.h>
+#import <netinet/tcp_var.h>
 #import "CurtainCore.h"
 
 typedef int CGSSessionID;
 CG_EXTERN CFDictionaryRef CGSCopyCurrentSessionDictionary(void);
-CG_EXTERN CGError CGSSessionCreateSessionIDWithOptions(CFStringRef path,
-                                                       CFArrayRef argv,
-                                                       int flags,
-                                                       CGSSessionID *outSession);
+CG_EXTERN int CGSSessionCreateSessionIDWithOptions(CFStringRef path,
+                                                   CFArrayRef argv,
+                                                   int flags,
+                                                   CGSSessionID *outSession);
 CG_EXTERN CGError CGSReleaseSession(CGSSessionID session);
 
+static NSString * const kPauseAutoLockKey = @"PauseAutoLock";
 static int gKq = -1;
 
+static NSString *log_file_path(void) {
+    static NSString *path = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSString *logsDir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:logsDir
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
+        path = [logsDir stringByAppendingPathComponent:@"curtain-daemon.log"];
+    });
+    return path;
+}
+
 static void real_log_msg(const char *msg) {
-    FILE *f = fopen("/tmp/curtain-daemon.log", "a");
+    const char *path = [log_file_path() UTF8String];
+    struct stat st;
+    if (stat(path, &st) == 0 && st.st_size > 1024 * 1024) {
+        truncate(path, 0);
+    }
+
+    FILE *f = fopen(path, "a");
     if (!f) return;
 
     time_t now = time(NULL);
-    struct tm *t = localtime(&now);
+    struct tm t;
+    localtime_r(&now, &t);
     char ts[32];
-    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", t);
+    strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &t);
     fprintf(f, "[%s] %s\n", ts, msg);
     fclose(f);
 }
 
 static BOOL real_has_bypass_file(void) {
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop/no-lock"];
-    return [[NSFileManager defaultManager] fileExistsAtPath:path];
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kPauseAutoLockKey];
 }
 
 static BOOL real_is_vnc_connected(void) {
-    FILE *fp = popen("/usr/sbin/netstat -an -p tcp 2>/dev/null", "r");
-    if (!fp) return NO;
+    size_t len = 0;
+    if (sysctlbyname("net.inet.tcp.pcblist", NULL, &len, NULL, 0) < 0 || len == 0) {
+        return NO;
+    }
 
-    char line[512];
+    char *buf = malloc(len);
+    if (!buf) return NO;
+
     BOOL connected = NO;
-    while (fgets(line, sizeof(line), fp)) {
-        if (strstr(line, ".5900 ") && strstr(line, "ESTABLISHED")) {
-            connected = YES;
-            break;
+    if (sysctlbyname("net.inet.tcp.pcblist", buf, &len, NULL, 0) == 0 &&
+        len >= sizeof(struct xinpgen)) {
+        struct xinpgen *xig = (struct xinpgen *)buf;
+        struct xinpgen *end = (struct xinpgen *)(buf + len);
+        for (xig = (struct xinpgen *)((char *)xig + xig->xig_len);
+             (char *)xig + sizeof(struct xinpgen) <= (char *)end && xig->xig_len > sizeof(struct xinpgen);
+             xig = (struct xinpgen *)((char *)xig + xig->xig_len)) {
+            if (xig->xig_len < sizeof(struct xtcpcb)) continue;
+            struct xtcpcb *xt = (struct xtcpcb *)xig;
+            if (xt->xt_tp.t_state == TCPS_ESTABLISHED &&
+                ntohs(xt->xt_inp.inp_lport) == 5900) {
+                connected = YES;
+                break;
+            }
         }
     }
-    pclose(fp);
+
+    free(buf);
     return connected;
 }
 
@@ -61,13 +104,16 @@ static pid_t real_find_process_pid(const char *prefix) {
     uid_t myUid = getuid();
     BOOL filterByUid = (strcmp(prefix, "LockScreen") != 0);
     size_t len = strlen(prefix);
-    if (len > 15) len = 15;
+    BOOL exact = (len < 15);
 
     if (sysctl(mib, 4, procs, &size, NULL, 0) == 0) {
         int count = (int)(size / sizeof(struct kinfo_proc));
         for (int i = 0; i < count; i++) {
-            if ((!filterByUid || procs[i].kp_eproc.e_ucred.cr_uid == myUid) &&
-                strncmp(procs[i].kp_proc.p_comm, prefix, len) == 0) {
+            if (filterByUid && procs[i].kp_eproc.e_ucred.cr_uid != myUid) continue;
+            BOOL match = exact
+                ? (strcmp(procs[i].kp_proc.p_comm, prefix) == 0)
+                : (strncmp(procs[i].kp_proc.p_comm, prefix, 15) == 0);
+            if (match) {
                 found = procs[i].kp_proc.p_pid;
                 break;
             }
@@ -98,14 +144,18 @@ static void real_get_session_state(BOOL *onConsole, BOOL *screenLocked, int *ses
 }
 
 static void real_lock_underlying_session(void) {
-    void *handle = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);
-    if (handle) {
-        void (*SACLockScreenImmediate)(void) = dlsym(handle, "SACLockScreenImmediate");
-        if (SACLockScreenImmediate) {
-            real_log_msg("Calling SACLockScreenImmediate()");
-            SACLockScreenImmediate();
+    typedef void (*LockFn)(void);
+    static LockFn lockFn = NULL;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        void *handle = dlopen("/System/Library/PrivateFrameworks/login.framework/login", RTLD_LAZY);
+        if (handle) {
+            lockFn = (LockFn)dlsym(handle, "SACLockScreenImmediate");
         }
-        dlclose(handle);
+    });
+    if (lockFn) {
+        real_log_msg("Calling SACLockScreenImmediate()");
+        lockFn();
     }
 }
 
@@ -163,13 +213,12 @@ static void real_stop_curtain_session(int lockSession) {
     }
 }
 
-static void real_watch_pid(pid_t pid, void *context) {
-    (void)context;
-    if (pid <= 0 || gKq < 0) return;
+static BOOL real_watch_pid(pid_t pid) {
+    if (pid <= 0 || gKq < 0) return NO;
 
     struct kevent kev;
     EV_SET(&kev, pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, NULL);
-    kevent(gKq, &kev, 1, NULL, 0, NULL);
+    return (kevent(gKq, &kev, 1, NULL, 0, NULL) == 0);
 }
 
 static NSTimeInterval real_now(void) {
@@ -180,6 +229,16 @@ static void real_schedule_after(NSTimeInterval delaySeconds, dispatch_block_t bl
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySeconds * NSEC_PER_SEC)),
                    dispatch_get_main_queue(),
                    block);
+}
+
+static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
+    pid_t lockPid = real_find_process_pid("LockScreen");
+    [controller handleTerminationSignal:sig];
+    /* Flush distributed notification IPC to distnoted before exiting */
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+    if (lockPid > 0 && real_find_process_pid("LockScreen") == lockPid) {
+        kill(lockPid, SIGTERM);
+    }
 }
 
 @interface WorkspaceBridge : NSObject <NSMenuDelegate>
@@ -223,6 +282,11 @@ static void real_schedule_after(NSTimeInterval delaySeconds, dispatch_block_t bl
                                               keyEquivalent:@""];
     self.bypassMenuItem.target = self;
 
+    NSMenuItem *openLogItem = [[NSMenuItem alloc] initWithTitle:@"Open Log..."
+                                                         action:@selector(onOpenLog:)
+                                                  keyEquivalent:@""];
+    openLogItem.target = self;
+
     NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Curtains"
                                                       action:@selector(onQuit:)
                                                keyEquivalent:@"q"];
@@ -233,6 +297,7 @@ static void real_schedule_after(NSTimeInterval delaySeconds, dispatch_block_t bl
     [menu addItem:self.engageMenuItem];
     [menu addItem:self.bypassMenuItem];
     [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:openLogItem];
     [menu addItem:quitItem];
 
     self.statusItem.menu = menu;
@@ -268,24 +333,21 @@ static void real_schedule_after(NSTimeInterval delaySeconds, dispatch_block_t bl
 
 - (void)onToggleBypass:(id)sender {
     (void)sender;
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop/no-lock"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    if ([fm fileExistsAtPath:path]) {
-        [fm removeItemAtPath:path error:nil];
-    } else {
-        [fm createFileAtPath:path contents:[NSData data] attributes:nil];
-    }
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL next = ![defaults boolForKey:kPauseAutoLockKey];
+    [defaults setBool:next forKey:kPauseAutoLockKey];
+    [defaults synchronize];
     [self.controller evaluateState];
+}
+
+- (void)onOpenLog:(id)sender {
+    (void)sender;
+    [[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:log_file_path()]];
 }
 
 - (void)onQuit:(id)sender {
     (void)sender;
-    pid_t lockPid = real_find_process_pid("LockScreen");
-    [self.controller handleTerminationSignal:0];
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
-    if (lockPid > 0 && real_find_process_pid("LockScreen") == lockPid) {
-        kill(lockPid, SIGTERM);
-    }
+    cleanup_curtain_for_exit(self.controller, 0);
     [NSApp terminate:nil];
 }
 
@@ -325,13 +387,7 @@ static void kqueue_callback(CFFileDescriptorRef fdref, CFOptionFlags callBackTyp
         if (kev.filter == EVFILT_PROC) {
             [controller handleWatchedPidExited:(pid_t)kev.ident];
         } else if (kev.filter == EVFILT_SIGNAL) {
-            pid_t lockPid = real_find_process_pid("LockScreen");
-            [controller handleTerminationSignal:(long)kev.ident];
-            /* Flush distributed notification IPC to distnoted before exiting */
-            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
-            if (lockPid > 0 && real_find_process_pid("LockScreen") == lockPid) {
-                kill(lockPid, SIGTERM);
-            }
+            cleanup_curtain_for_exit(controller, (long)kev.ident);
             exit(0);
         }
     }
@@ -360,9 +416,11 @@ int main(int argc, const char *argv[]) {
         if (argc >= 2) {
             if (strcmp(argv[1], "on") == 0) {
                 [controller engageCurtainWithMessage:(argc >= 3 ? argv[2] : "Remote Session Active")];
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.45, false);
                 return 0;
             } else if (strcmp(argv[1], "off") == 0) {
                 [controller disengageCurtainAndLock:"manual CLI off"];
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
                 return 0;
             }
         }
@@ -403,7 +461,7 @@ int main(int argc, const char *argv[]) {
                          name:NSWorkspaceSessionDidBecomeActiveNotification
                        object:nil];
 
-        /* 3. Set up kqueue for Dock / LockScreen / ScreensharingAgent exit & termination signals */
+        /* 3. Set up kqueue for Dock / LockScreen exit & termination signals */
         signal(SIGHUP, SIG_IGN);
         signal(SIGTERM, SIG_IGN);
         signal(SIGINT, SIG_IGN);
@@ -421,7 +479,7 @@ int main(int argc, const char *argv[]) {
         CFRelease(source);
         CFRelease(fdref);
 
-        /* 4. Lightweight 2s check to catch VNC connecting while already unlocked */
+        /* 4. Lightweight 2s check to catch VNC connecting/disconnecting */
         [NSTimer scheduledTimerWithTimeInterval:2.0
                                          target:bridge
                                        selector:@selector(onEvaluateTimer:)

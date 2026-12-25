@@ -79,7 +79,7 @@ static void mock_stop_curtain(int lockSession) {
     gLockScreenPid = 0;
 }
 
-static void mock_watch_pid(pid_t pid, void *ctx) { (void)pid; (void)ctx; }
+static BOOL mock_watch_pid(pid_t pid) { (void)pid; return YES; }
 static NSTimeInterval mock_now(void) { return gNow; }
 
 static void mock_schedule(NSTimeInterval delay, dispatch_block_t block) {
@@ -261,11 +261,9 @@ static void test_fast_user_switching_resumes_daemon(void) {
     [c performInitialBootLock];
 
     [c handleSessionResignActive:@"SessionDidResignActive"];
-    assert(!c.sessionInactive);
     assert(!c.isShuttingDown);
 
     [c handleSessionBecomeActive:@"SessionDidBecomeActive"];
-    assert(!c.sessionInactive);
 
     gVncConnected = YES;
     gVncPid = 200;
