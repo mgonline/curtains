@@ -1,16 +1,20 @@
-DAEMON_BIN_DIR=$(HOME)/Work/bin
-LAUNCH_AGENTS_DIR=$(HOME)/Library/LaunchAgents
-PLIST_NAME=com.local.curtaindaemon.plist
+APP_BUNDLE=Curtains.app
 
-all: curtain-daemon
+all: bundle
 
 clean:
-	-rm -f *.o curtain-daemon test_curtain_daemon
+	-rm -rf *.o curtain-daemon test_curtain_daemon $(APP_BUNDLE)
 
-install: curtain-daemon
-	install -d $(DAEMON_BIN_DIR) $(LAUNCH_AGENTS_DIR)
-	install curtain-daemon $(DAEMON_BIN_DIR)/curtain-daemon
-	sed 's|\$$HOME|$(HOME)|g' $(PLIST_NAME) > $(LAUNCH_AGENTS_DIR)/$(PLIST_NAME)
+bundle: curtain-daemon Info.plist
+	mkdir -p $(APP_BUNDLE)/Contents/MacOS
+	cp Info.plist $(APP_BUNDLE)/Contents/Info.plist
+	cp curtain-daemon $(APP_BUNDLE)/Contents/MacOS/curtain-daemon
+
+install: bundle
+	./install.sh
+
+uninstall:
+	./uninstall.sh
 
 curtain-daemon: CurtainCore.m curtain-daemon.m
 	cc -Wall -Werror -fobjc-arc CurtainCore.m curtain-daemon.m -framework Cocoa -framework ApplicationServices -o curtain-daemon

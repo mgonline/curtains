@@ -182,11 +182,113 @@ static void real_schedule_after(NSTimeInterval delaySeconds, dispatch_block_t bl
                    block);
 }
 
-@interface WorkspaceBridge : NSObject
+@interface WorkspaceBridge : NSObject <NSMenuDelegate>
 @property (nonatomic, strong) CurtainController *controller;
+@property (nonatomic, strong) NSStatusItem *statusItem;
+@property (nonatomic, strong) NSMenuItem *stateMenuItem;
+@property (nonatomic, strong) NSMenuItem *engageMenuItem;
+@property (nonatomic, strong) NSMenuItem *bypassMenuItem;
 @end
 
 @implementation WorkspaceBridge
+
+- (void)setupStatusBar {
+    self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
+    if (@available(macOS 11.0, *)) {
+        NSImage *img = [NSImage imageWithSystemSymbolName:@"lock.shield"
+                                 accessibilityDescription:@"Curtains"];
+        [img setTemplate:YES];
+        self.statusItem.button.image = img;
+    }
+    if (!self.statusItem.button.image) {
+        self.statusItem.button.title = @"Curtains";
+    }
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Curtains"];
+    menu.delegate = self;
+    menu.autoenablesItems = NO;
+
+    self.stateMenuItem = [[NSMenuItem alloc] initWithTitle:@"Screen Sharing: Checking..."
+                                                    action:nil
+                                             keyEquivalent:@""];
+    self.stateMenuItem.enabled = NO;
+
+    self.engageMenuItem = [[NSMenuItem alloc] initWithTitle:@"Engage Curtain"
+                                                     action:@selector(onEngageCurtain:)
+                                              keyEquivalent:@""];
+    self.engageMenuItem.target = self;
+
+    self.bypassMenuItem = [[NSMenuItem alloc] initWithTitle:@"Pause Auto-Lock"
+                                                     action:@selector(onToggleBypass:)
+                                              keyEquivalent:@""];
+    self.bypassMenuItem.target = self;
+
+    NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit Curtains"
+                                                      action:@selector(onQuit:)
+                                               keyEquivalent:@"q"];
+    quitItem.target = self;
+
+    [menu addItem:self.stateMenuItem];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:self.engageMenuItem];
+    [menu addItem:self.bypassMenuItem];
+    [menu addItem:[NSMenuItem separatorItem]];
+    [menu addItem:quitItem];
+
+    self.statusItem.menu = menu;
+}
+
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    (void)menu;
+    BOOL vnc = real_is_vnc_connected();
+    BOOL bypass = real_has_bypass_file();
+    BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
+
+    if (bypass) {
+        self.stateMenuItem.title = vnc ? @"Screen Sharing: Connected (Paused)"
+                                       : @"Screen Sharing: Disconnected (Paused)";
+    } else if (curtained) {
+        self.stateMenuItem.title = @"Screen Sharing: Connected (Curtained)";
+    } else {
+        self.stateMenuItem.title = vnc ? @"Screen Sharing: Connected"
+                                       : @"Screen Sharing: Disconnected";
+    }
+
+    /* Safety: only allow manual Engage Curtain when Screen Sharing is actively connected */
+    self.engageMenuItem.enabled = (vnc && !bypass && !curtained);
+    self.bypassMenuItem.state = bypass ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)onEngageCurtain:(id)sender {
+    (void)sender;
+    if (real_is_vnc_connected()) {
+        [self.controller engageCurtainWithMessage:"Remote Session Active"];
+    }
+}
+
+- (void)onToggleBypass:(id)sender {
+    (void)sender;
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Desktop/no-lock"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:path]) {
+        [fm removeItemAtPath:path error:nil];
+    } else {
+        [fm createFileAtPath:path contents:[NSData data] attributes:nil];
+    }
+    [self.controller evaluateState];
+}
+
+- (void)onQuit:(id)sender {
+    (void)sender;
+    pid_t lockPid = real_find_process_pid("LockScreen");
+    [self.controller handleTerminationSignal:0];
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+    if (lockPid > 0 && real_find_process_pid("LockScreen") == lockPid) {
+        kill(lockPid, SIGTERM);
+    }
+    [NSApp terminate:nil];
+}
+
 - (void)onWillPowerOff:(NSNotification *)note {
     [self.controller handleWillPowerOff:note.name];
 }
@@ -270,10 +372,11 @@ int main(int argc, const char *argv[]) {
         real_log_msg(startBuf);
 
         NSApplication *app = [NSApplication sharedApplication];
-        [app setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        [app setActivationPolicy:NSApplicationActivationPolicyAccessory];
 
         WorkspaceBridge *bridge = [[WorkspaceBridge alloc] init];
         bridge.controller = controller;
+        [bridge setupStatusBar];
 
         /* 1. Native macOS screen unlock notification */
         CFNotificationCenterAddObserver(

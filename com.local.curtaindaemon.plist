@@ -6,7 +6,7 @@
     <string>com.local.curtaindaemon</string>
     <key>ProgramArguments</key>
     <array>
-        <string>$HOME/Work/bin/curtain-daemon</string>
+        <string>$HOME/Applications/Curtains.app/Contents/MacOS/curtain-daemon</string>
     </array>
     <key>EnvironmentVariables</key>
     <dict>
@@ -18,6 +18,9 @@
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
 </dict>
 </plist>
