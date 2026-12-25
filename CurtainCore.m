@@ -12,6 +12,7 @@
 @property (nonatomic, assign, readwrite) BOOL isShuttingDown;
 @property (nonatomic, assign, readwrite) BOOL didInitialBootLock;
 @property (nonatomic, assign, readwrite) BOOL manualHide;
+@property (nonatomic, assign, readwrite) BOOL manualShow;
 @end
 
 @implementation CurtainController
@@ -165,8 +166,15 @@
     [self evaluateState];
 }
 
+- (void)showCurtainManually:(const char *)message {
+    self.manualShow = YES;
+    self.manualHide = NO;
+    [self engageCurtainWithMessage:message];
+}
+
 - (void)hideCurtainManually {
     self.manualHide = YES;
+    self.manualShow = NO;
     if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
         [self dismissCurtainOnly:"manual hide"];
     }
@@ -176,8 +184,13 @@
     if (self.isShuttingDown) return;
 
     if (_ops.hasBypassFile()) {
-        if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
-            [self dismissCurtainOnly:"auto-lock paused"];
+        if (!_ops.isVncConnected()) {
+            self.manualShow = NO;
+            self.manualHide = NO;
+        }
+        if (!self.manualShow &&
+            (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0)) {
+            [self dismissCurtainOnly:(_ops.isVncConnected() ? "auto-show paused" : "VNC disconnected")];
         }
         return;
     }
@@ -209,6 +222,7 @@
         }
     } else {
         self.manualHide = NO;
+        self.manualShow = NO;
         if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
             NSTimeInterval now = _ops.now();
             if (now - _lastDisconnectTime >= 3.0) {

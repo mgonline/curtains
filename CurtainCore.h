@@ -22,12 +22,14 @@ typedef struct {
 @property (nonatomic, assign, readonly) BOOL isShuttingDown;
 @property (nonatomic, assign, readonly) BOOL didInitialBootLock;
 @property (nonatomic, assign, readonly) BOOL manualHide;
+@property (nonatomic, assign, readonly) BOOL manualShow;
 
 - (instancetype)initWithOps:(const CurtainOps *)ops;
 
 - (void)performInitialBootLock;
 - (void)onScreenUnlocked;
 - (void)evaluateState;
+- (void)showCurtainManually:(const char *)message;
 - (void)hideCurtainManually;
 
 - (void)handleWillPowerOff:(NSString *)reason;

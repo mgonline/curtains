@@ -327,6 +327,32 @@ static void test_manual_hide_stays_hidden_until_disconnect(void) {
     assert(gStartCurtainCalls == 2);
 }
 
+static void test_manual_show_works_while_auto_show_paused(void) {
+    reset_mocks();
+    CurtainController *c = make_controller();
+    [c performInitialBootLock];
+
+    gBypass = YES;
+    gVncConnected = YES;
+    gScreenLocked = NO;
+    [c evaluateState];
+    assert(gStartCurtainCalls == 0);
+
+    /* Manual show works even while Auto-Show is paused */
+    [c showCurtainManually:"Remote Session Active"];
+    assert(c.manualShow);
+    assert(gStartCurtainCalls == 1);
+    advance_time(2.0);
+    [c evaluateState];
+    assert(gLockScreenPid == 300);
+
+    /* Disconnect resets manualShow and dismisses curtain */
+    gVncConnected = NO;
+    [c evaluateState];
+    assert(!c.manualShow);
+    assert(gLockScreenPid == 0);
+}
+
 int main(void) {
     @autoreleasepool {
         test_boot_lock_waits_for_dock_and_locks();
@@ -338,7 +364,8 @@ int main(void) {
         test_fast_user_switching_resumes_daemon();
         test_orphan_lockscreen_cleanup_locks_if_vnc_gone();
         test_manual_hide_stays_hidden_until_disconnect();
-        printf("All 9 curtain-daemon tests passed.\n");
+        test_manual_show_works_while_auto_show_paused();
+        printf("All 10 curtain-daemon tests passed.\n");
     }
     return 0;
 }

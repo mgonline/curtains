@@ -310,7 +310,9 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
     BOOL curtained = (!self.controller.manualHide &&
                       (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0));
 
-    if (paused) {
+    if (paused && curtained) {
+        self.stateMenuItem.title = @"Connected (Curtain Shown, Paused)";
+    } else if (paused) {
         self.stateMenuItem.title = vnc ? @"Connected (Auto-Show Paused)"
                                        : @"Disconnected (Auto-Show Paused)";
     } else if (curtained) {
@@ -327,8 +329,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
         self.curtainMenuItem.enabled = YES;
     } else {
         self.curtainMenuItem.title = @"Show Curtain Now";
-        /* Safety: only allow Show Curtain Now when Screen Sharing is connected and Auto-Show is active */
-        self.curtainMenuItem.enabled = (vnc && !paused);
+        /* Safety: only allow Show Curtain Now when Screen Sharing is connected */
+        self.curtainMenuItem.enabled = vnc;
     }
 
     self.autoShowMenuItem.title = paused ? @"Resume Auto-Show Curtain"
@@ -341,8 +343,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
                       (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0));
     if (curtained) {
         [self.controller hideCurtainManually];
-    } else if (real_is_vnc_connected() && !real_has_bypass_file()) {
-        [self.controller engageCurtainWithMessage:"Remote Session Active"];
+    } else if (real_is_vnc_connected()) {
+        [self.controller showCurtainManually:"Remote Session Active"];
     }
 }
 
