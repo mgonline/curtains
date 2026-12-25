@@ -21,12 +21,14 @@ typedef struct {
 @property (nonatomic, assign, readonly) pid_t dockPid;
 @property (nonatomic, assign, readonly) BOOL isShuttingDown;
 @property (nonatomic, assign, readonly) BOOL didInitialBootLock;
+@property (nonatomic, assign, readonly) BOOL manualHide;
 
 - (instancetype)initWithOps:(const CurtainOps *)ops;
 
 - (void)performInitialBootLock;
 - (void)onScreenUnlocked;
 - (void)evaluateState;
+- (void)hideCurtainManually;
 
 - (void)handleWillPowerOff:(NSString *)reason;
 - (void)handleSessionResignActive:(NSString *)reason;

@@ -314,6 +314,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
                                        : @"Disconnected (Auto-Show Paused)";
     } else if (curtained) {
         self.stateMenuItem.title = @"Connected (Curtain Shown)";
+    } else if (vnc && self.controller.manualHide) {
+        self.stateMenuItem.title = @"Connected (Curtain Hidden)";
     } else {
         self.stateMenuItem.title = vnc ? @"Connected"
                                        : @"Disconnected";
@@ -324,8 +326,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
         self.curtainMenuItem.enabled = YES;
     } else {
         self.curtainMenuItem.title = @"Show Curtain Now";
-        /* Safety: only allow Show Curtain Now when Screen Sharing is actively connected */
-        self.curtainMenuItem.enabled = vnc;
+        /* Safety: only allow Show Curtain Now when Screen Sharing is connected and Auto-Show is active */
+        self.curtainMenuItem.enabled = (vnc && !paused);
     }
 
     self.autoShowMenuItem.title = paused ? @"Resume Auto-Show Curtain"
@@ -334,15 +336,10 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 
 - (void)onToggleCurtain:(id)sender {
     (void)sender;
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
     if (curtained) {
-        [defaults setBool:YES forKey:kPauseAutoLockKey];
-        [defaults synchronize];
-        [self.controller evaluateState];
-    } else if (real_is_vnc_connected()) {
-        [defaults setBool:NO forKey:kPauseAutoLockKey];
-        [defaults synchronize];
+        [self.controller hideCurtainManually];
+    } else if (real_is_vnc_connected() && !real_has_bypass_file()) {
         [self.controller engageCurtainWithMessage:"Remote Session Active"];
     }
 }

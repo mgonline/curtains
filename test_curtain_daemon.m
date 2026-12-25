@@ -295,6 +295,38 @@ static void test_orphan_lockscreen_cleanup_locks_if_vnc_gone(void) {
     assert(gLockCalls == locksBefore + 1);
 }
 
+static void test_manual_hide_stays_hidden_until_disconnect(void) {
+    reset_mocks();
+    CurtainController *c = make_controller();
+    [c performInitialBootLock];
+
+    gVncConnected = YES;
+    gScreenLocked = NO;
+    [c onScreenUnlocked];
+    advance_time(1.0);
+    assert(c.lockScreenPid == 300);
+    int locksBefore = gLockCalls;
+
+    /* Manual hide dismisses curtain without locking, and evaluateState does not re-show */
+    [c hideCurtainManually];
+    assert(c.manualHide);
+    assert(gLockScreenPid == 0);
+    assert(gLockCalls == locksBefore);
+
+    advance_time(5.0);
+    [c evaluateState];
+    assert(gLockScreenPid == 0);
+
+    /* Next disconnect resets manualHide, so subsequent session auto-curtains again */
+    gVncConnected = NO;
+    [c evaluateState];
+    assert(!c.manualHide);
+
+    gVncConnected = YES;
+    [c evaluateState];
+    assert(gStartCurtainCalls == 2);
+}
+
 int main(void) {
     @autoreleasepool {
         test_boot_lock_waits_for_dock_and_locks();
@@ -305,7 +337,8 @@ int main(void) {
         test_will_power_off_prevents_lock_on_lockscreen_exit();
         test_fast_user_switching_resumes_daemon();
         test_orphan_lockscreen_cleanup_locks_if_vnc_gone();
-        printf("All 8 curtain-daemon tests passed.\n");
+        test_manual_hide_stays_hidden_until_disconnect();
+        printf("All 9 curtain-daemon tests passed.\n");
     }
     return 0;
 }

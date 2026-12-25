@@ -11,6 +11,7 @@
 @property (nonatomic, assign, readwrite) pid_t dockPid;
 @property (nonatomic, assign, readwrite) BOOL isShuttingDown;
 @property (nonatomic, assign, readwrite) BOOL didInitialBootLock;
+@property (nonatomic, assign, readwrite) BOOL manualHide;
 @end
 
 @implementation CurtainController
@@ -68,6 +69,7 @@
 }
 
 - (void)engageCurtainWithMessage:(const char *)message {
+    self.manualHide = NO;
     if (self.isShuttingDown || _ops.findProcessPid("LockScreen") > 0) {
         return;
     }
@@ -163,6 +165,13 @@
     [self evaluateState];
 }
 
+- (void)hideCurtainManually {
+    self.manualHide = YES;
+    if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
+        [self dismissCurtainOnly:"manual hide"];
+    }
+}
+
 - (void)evaluateState {
     if (self.isShuttingDown) return;
 
@@ -183,6 +192,9 @@
     }
 
     if (_ops.isVncConnected()) {
+        if (self.manualHide) {
+            return;
+        }
         NSTimeInterval now = _ops.now();
         if (now - _lastDisconnectTime < 3.0 || now - _lastUnlockTime < 0.6) {
             return;
@@ -195,12 +207,15 @@
         if (onConsole && !screenLocked && sessionID != 0 && _ops.findProcessPid("LockScreen") == 0) {
             [self engageCurtainWithMessage:"Remote Session Active"];
         }
-    } else if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
-        NSTimeInterval now = _ops.now();
-        if (now - _lastDisconnectTime >= 3.0) {
-            _lastDisconnectTime = now;
-            [self lockUnderlyingIfAllowed];
-            [self dismissCurtainOnly:"VNC disconnected"];
+    } else {
+        self.manualHide = NO;
+        if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
+            NSTimeInterval now = _ops.now();
+            if (now - _lastDisconnectTime >= 3.0) {
+                _lastDisconnectTime = now;
+                [self lockUnderlyingIfAllowed];
+                [self dismissCurtainOnly:"VNC disconnected"];
+            }
         }
     }
 }
