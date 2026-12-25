@@ -30,3 +30,8 @@
 
 # Debug files
 *.dSYM/
+
+# Built binaries
+curtain-daemon
+test_curtain_daemon
+
