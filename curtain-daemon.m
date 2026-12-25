@@ -267,7 +267,7 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
     menu.delegate = self;
     menu.autoenablesItems = NO;
 
-    self.stateMenuItem = [[NSMenuItem alloc] initWithTitle:@"Screen Sharing: Checking..."
+    self.stateMenuItem = [[NSMenuItem alloc] initWithTitle:@"Checking..."
                                                     action:nil
                                              keyEquivalent:@""];
     self.stateMenuItem.enabled = NO;
@@ -310,13 +310,13 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
     BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
 
     if (bypass) {
-        self.stateMenuItem.title = vnc ? @"Screen Sharing: Connected (Paused)"
-                                       : @"Screen Sharing: Disconnected (Paused)";
+        self.stateMenuItem.title = vnc ? @"Connected (Paused)"
+                                       : @"Disconnected (Paused)";
     } else if (curtained) {
-        self.stateMenuItem.title = @"Screen Sharing: Connected (Curtained)";
+        self.stateMenuItem.title = @"Connected (Curtained)";
     } else {
-        self.stateMenuItem.title = vnc ? @"Screen Sharing: Connected"
-                                       : @"Screen Sharing: Disconnected";
+        self.stateMenuItem.title = vnc ? @"Connected"
+                                       : @"Disconnected";
     }
 
     /* Safety: only allow manual Engage Curtain when Screen Sharing is actively connected */
