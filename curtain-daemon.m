@@ -354,6 +354,7 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
     BOOL next = ![defaults boolForKey:kPauseAutoLockKey];
     [defaults setBool:next forKey:kPauseAutoLockKey];
     [defaults synchronize];
+    [self.controller clearManualOverrides];
     [self.controller evaluateState];
 }
 

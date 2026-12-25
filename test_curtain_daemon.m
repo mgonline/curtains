@@ -346,6 +346,18 @@ static void test_manual_show_works_while_auto_show_paused(void) {
     [c evaluateState];
     assert(gLockScreenPid == 300);
 
+    /* Pausing Auto-Show after clearManualOverrides dismisses manual curtain */
+    [c clearManualOverrides];
+    [c evaluateState];
+    assert(!c.manualShow);
+    assert(gLockScreenPid == 0);
+
+    /* Resuming Auto-Show after clearManualOverrides re-engages curtain */
+    gBypass = NO;
+    [c clearManualOverrides];
+    [c evaluateState];
+    assert(gStartCurtainCalls == 2);
+
     /* Disconnect resets manualShow and dismisses curtain */
     gVncConnected = NO;
     [c evaluateState];

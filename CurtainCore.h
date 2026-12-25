@@ -31,6 +31,7 @@ typedef struct {
 - (void)evaluateState;
 - (void)showCurtainManually:(const char *)message;
 - (void)hideCurtainManually;
+- (void)clearManualOverrides;
 
 - (void)handleWillPowerOff:(NSString *)reason;
 - (void)handleSessionResignActive:(NSString *)reason;

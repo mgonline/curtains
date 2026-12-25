@@ -180,6 +180,11 @@
     }
 }
 
+- (void)clearManualOverrides {
+    self.manualHide = NO;
+    self.manualShow = NO;
+}
+
 - (void)evaluateState {
     if (self.isShuttingDown) return;
 
