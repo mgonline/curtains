@@ -195,9 +195,12 @@
             [self engageCurtainWithMessage:"Remote Session Active"];
         }
     } else if (self.lockSession != 0 || _ops.findProcessPid("LockScreen") > 0) {
-        _lastDisconnectTime = _ops.now();
-        [self lockUnderlyingIfAllowed];
-        [self dismissCurtainOnly:"VNC disconnected"];
+        NSTimeInterval now = _ops.now();
+        if (now - _lastDisconnectTime >= 3.0) {
+            _lastDisconnectTime = now;
+            [self lockUnderlyingIfAllowed];
+            [self dismissCurtainOnly:"VNC disconnected"];
+        }
     }
 }
 

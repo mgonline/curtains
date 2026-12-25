@@ -130,12 +130,15 @@ static int real_start_curtain_session(int currentSession, const char *message) {
     CFArrayAppendValue(args, msgHex);
 
     CGSSessionID newLockSession = 0;
-    CGError err = CGSSessionCreateSessionIDWithOptions(lockCmd, args, 3, &newLockSession);
-    if (err != kCGErrorSuccess || newLockSession <= 0) {
+    int ret = CGSSessionCreateSessionIDWithOptions(lockCmd, args, 3, &newLockSession);
+    if (newLockSession <= 0 && ret > 0 && ret != currentSession) {
+        newLockSession = ret;
+    }
+    if (newLockSession <= 0) {
         char errBuf[128];
         snprintf(errBuf, sizeof(errBuf),
-                 "CGSSessionCreateSessionIDWithOptions returned err=%d, session=%d",
-                 err, newLockSession);
+                 "CGSSessionCreateSessionIDWithOptions failed ret=%d, session=%d",
+                 ret, newLockSession);
         real_log_msg(errBuf);
         newLockSession = 0;
     }
@@ -155,7 +158,7 @@ static void real_stop_curtain_session(int lockSession) {
         NULL,
         kCFNotificationPostToAllSessions
     );
-    if (lockSession != 0) {
+    if (lockSession > 0) {
         CGSReleaseSession((CGSSessionID)lockSession);
     }
 }
@@ -220,9 +223,13 @@ static void kqueue_callback(CFFileDescriptorRef fdref, CFOptionFlags callBackTyp
         if (kev.filter == EVFILT_PROC) {
             [controller handleWatchedPidExited:(pid_t)kev.ident];
         } else if (kev.filter == EVFILT_SIGNAL) {
+            pid_t lockPid = real_find_process_pid("LockScreen");
             [controller handleTerminationSignal:(long)kev.ident];
             /* Flush distributed notification IPC to distnoted before exiting */
             CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+            if (lockPid > 0 && real_find_process_pid("LockScreen") == lockPid) {
+                kill(lockPid, SIGTERM);
+            }
             exit(0);
         }
     }
