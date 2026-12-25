@@ -245,8 +245,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 @property (nonatomic, strong) CurtainController *controller;
 @property (nonatomic, strong) NSStatusItem *statusItem;
 @property (nonatomic, strong) NSMenuItem *stateMenuItem;
-@property (nonatomic, strong) NSMenuItem *engageMenuItem;
-@property (nonatomic, strong) NSMenuItem *bypassMenuItem;
+@property (nonatomic, strong) NSMenuItem *curtainMenuItem;
+@property (nonatomic, strong) NSMenuItem *autoShowMenuItem;
 @end
 
 @implementation WorkspaceBridge
@@ -254,7 +254,7 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 - (void)setupStatusBar {
     self.statusItem = [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
     if (@available(macOS 11.0, *)) {
-        NSImage *img = [NSImage imageWithSystemSymbolName:@"lock.shield"
+        NSImage *img = [NSImage imageWithSystemSymbolName:@"lock.fill"
                                  accessibilityDescription:@"Curtains"];
         [img setTemplate:YES];
         self.statusItem.button.image = img;
@@ -272,15 +272,15 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
                                              keyEquivalent:@""];
     self.stateMenuItem.enabled = NO;
 
-    self.engageMenuItem = [[NSMenuItem alloc] initWithTitle:@"Engage Curtain"
-                                                     action:@selector(onEngageCurtain:)
-                                              keyEquivalent:@""];
-    self.engageMenuItem.target = self;
+    self.curtainMenuItem = [[NSMenuItem alloc] initWithTitle:@"Show Curtain Now"
+                                                      action:@selector(onToggleCurtain:)
+                                               keyEquivalent:@""];
+    self.curtainMenuItem.target = self;
 
-    self.bypassMenuItem = [[NSMenuItem alloc] initWithTitle:@"Pause Auto-Lock"
-                                                     action:@selector(onToggleBypass:)
-                                              keyEquivalent:@""];
-    self.bypassMenuItem.target = self;
+    self.autoShowMenuItem = [[NSMenuItem alloc] initWithTitle:@"Pause Auto-Show Curtain"
+                                                       action:@selector(onToggleAutoShow:)
+                                                keyEquivalent:@""];
+    self.autoShowMenuItem.target = self;
 
     NSMenuItem *openLogItem = [[NSMenuItem alloc] initWithTitle:@"Open Log..."
                                                          action:@selector(onOpenLog:)
@@ -294,8 +294,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 
     [menu addItem:self.stateMenuItem];
     [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:self.engageMenuItem];
-    [menu addItem:self.bypassMenuItem];
+    [menu addItem:self.curtainMenuItem];
+    [menu addItem:self.autoShowMenuItem];
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:openLogItem];
     [menu addItem:quitItem];
@@ -306,32 +306,48 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 - (void)menuNeedsUpdate:(NSMenu *)menu {
     (void)menu;
     BOOL vnc = real_is_vnc_connected();
-    BOOL bypass = real_has_bypass_file();
+    BOOL paused = real_has_bypass_file();
     BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
 
-    if (bypass) {
-        self.stateMenuItem.title = vnc ? @"Connected (Paused)"
-                                       : @"Disconnected (Paused)";
+    if (paused) {
+        self.stateMenuItem.title = vnc ? @"Connected (Auto-Show Paused)"
+                                       : @"Disconnected (Auto-Show Paused)";
     } else if (curtained) {
-        self.stateMenuItem.title = @"Connected (Curtained)";
+        self.stateMenuItem.title = @"Connected (Curtain Shown)";
     } else {
         self.stateMenuItem.title = vnc ? @"Connected"
                                        : @"Disconnected";
     }
 
-    /* Safety: only allow manual Engage Curtain when Screen Sharing is actively connected */
-    self.engageMenuItem.enabled = (vnc && !bypass && !curtained);
-    self.bypassMenuItem.state = bypass ? NSControlStateValueOn : NSControlStateValueOff;
+    if (curtained) {
+        self.curtainMenuItem.title = @"Hide Curtain Now";
+        self.curtainMenuItem.enabled = YES;
+    } else {
+        self.curtainMenuItem.title = @"Show Curtain Now";
+        /* Safety: only allow Show Curtain Now when Screen Sharing is actively connected */
+        self.curtainMenuItem.enabled = vnc;
+    }
+
+    self.autoShowMenuItem.title = paused ? @"Resume Auto-Show Curtain"
+                                         : @"Pause Auto-Show Curtain";
 }
 
-- (void)onEngageCurtain:(id)sender {
+- (void)onToggleCurtain:(id)sender {
     (void)sender;
-    if (real_is_vnc_connected()) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
+    if (curtained) {
+        [defaults setBool:YES forKey:kPauseAutoLockKey];
+        [defaults synchronize];
+        [self.controller evaluateState];
+    } else if (real_is_vnc_connected()) {
+        [defaults setBool:NO forKey:kPauseAutoLockKey];
+        [defaults synchronize];
         [self.controller engageCurtainWithMessage:"Remote Session Active"];
     }
 }
 
-- (void)onToggleBypass:(id)sender {
+- (void)onToggleAutoShow:(id)sender {
     (void)sender;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     BOOL next = ![defaults boolForKey:kPauseAutoLockKey];
