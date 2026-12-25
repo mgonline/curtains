@@ -307,7 +307,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
     (void)menu;
     BOOL vnc = real_is_vnc_connected();
     BOOL paused = real_has_bypass_file();
-    BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
+    BOOL curtained = (!self.controller.manualHide &&
+                      (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0));
 
     if (paused) {
         self.stateMenuItem.title = vnc ? @"Connected (Auto-Show Paused)"
@@ -336,7 +337,8 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
 
 - (void)onToggleCurtain:(id)sender {
     (void)sender;
-    BOOL curtained = (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0);
+    BOOL curtained = (!self.controller.manualHide &&
+                      (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0));
     if (curtained) {
         [self.controller hideCurtainManually];
     } else if (real_is_vnc_connected() && !real_has_bypass_file()) {
