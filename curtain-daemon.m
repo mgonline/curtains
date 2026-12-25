@@ -277,7 +277,7 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
                                                keyEquivalent:@""];
     self.curtainMenuItem.target = self;
 
-    self.autoShowMenuItem = [[NSMenuItem alloc] initWithTitle:@"Pause Auto-Show Curtain"
+    self.autoShowMenuItem = [[NSMenuItem alloc] initWithTitle:@"Auto-Curtain on Remote Login"
                                                        action:@selector(onToggleAutoShow:)
                                                 keyEquivalent:@""];
     self.autoShowMenuItem.target = self;
@@ -311,10 +311,10 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
                       (self.controller.lockSession != 0 || real_find_process_pid("LockScreen") > 0));
 
     if (paused && curtained) {
-        self.stateMenuItem.title = @"Connected (Curtain Shown, Paused)";
+        self.stateMenuItem.title = @"Connected (Curtain Shown, Auto-Curtain Off)";
     } else if (paused) {
-        self.stateMenuItem.title = vnc ? @"Connected (Auto-Show Paused)"
-                                       : @"Disconnected (Auto-Show Paused)";
+        self.stateMenuItem.title = vnc ? @"Connected (Auto-Curtain Off)"
+                                       : @"Disconnected (Auto-Curtain Off)";
     } else if (curtained) {
         self.stateMenuItem.title = @"Connected (Curtain Shown)";
     } else if (vnc && self.controller.manualHide) {
@@ -333,8 +333,7 @@ static void cleanup_curtain_for_exit(CurtainController *controller, long sig) {
         self.curtainMenuItem.enabled = vnc;
     }
 
-    self.autoShowMenuItem.title = paused ? @"Resume Auto-Show Curtain"
-                                         : @"Pause Auto-Show Curtain";
+    self.autoShowMenuItem.state = paused ? NSControlStateValueOff : NSControlStateValueOn;
 }
 
 - (void)onToggleCurtain:(id)sender {
